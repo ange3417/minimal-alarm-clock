@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Alarm</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0f0f0f;
+      color: #fff;
+      font-family: 'Helvetica Neue', sans-serif;
+      transition: background 0.3s;
+    }
+
+    body.ringing {
+      animation: flash 0.5s infinite;
+    }
+
+    @keyframes flash {
+      0%, 100% { background: #0f0f0f; }
+      50% { background: #1a0a00; }
+    }
+
+    .card {
+      text-align: center;
+      padding: 48px 56px;
+      background: #1a1a1a;
+      border-radius: 24px;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.6);
+    }
+
+    #clock {
+      font-size: 72px;
+      font-weight: 200;
+      letter-spacing: 4px;
+      color: #f0f0f0;
+      margin-bottom: 40px;
+    }
+
+    .alarm-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      justify-content: center;
+      margin-bottom: 28px;
+    }
+
+    input[type="time"] {
+      font-size: 28px;
+      padding: 10px 16px;
+      border: 1px solid #333;
+      border-radius: 12px;
+      background: #111;
+      color: #fff;
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="time"]:focus {
+      border-color: #ff8c00;
+    }
+
+    button {
+      font-size: 16px;
+      padding: 12px 28px;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: opacity 0.2s, transform 0.1s;
+    }
+
+    button:active { transform: scale(0.97); }
+
+    #setBtn {
+      background: #ff8c00;
+      color: #000;
+    }
+
+    #setBtn.active {
+      background: #333;
+      color: #aaa;
+    }
+
+    #stopBtn {
+      display: none;
+      background: #ff3b3b;
+      color: #fff;
+      font-size: 18px;
+      padding: 14px 36px;
+      margin-top: 8px;
+    }
+
+    #status {
+      font-size: 14px;
+      color: #666;
+      min-height: 20px;
+    }
+
+    #status.set { color: #ff8c00; }
+    #status.ringing { color: #ff3b3b; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="clock">00:00:00</div>
+    <div class="alarm-row">
+      <input type="time" id="timeInput">
+      <button id="setBtn">セット</button>
+    </div>
+    <button id="stopBtn">止める</button>
+    <div id="status"></div>
+  </div>
+
+  <script>
+    const clockEl = document.getElementById('clock');
+    const timeInput = document.getElementById('timeInput');
+    const setBtn = document.getElementById('setBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const statusEl = document.getElementById('status');
+
+    let alarmTime = null;
+    let audioCtx = null;
+    let alarmNodes = [];
+    let isRinging = false;
+
+    function pad(n) { return String(n).padStart(2, '0'); }
+
+    function tick() {
+      const now = new Date();
+      const h = pad(now.getHours());
+      const m = pad(now.getMinutes());
+      const s = pad(now.getSeconds());
+      clockEl.textContent = `${h}:${m}:${s}`;
+
+      if (alarmTime && !isRinging) {
+        const current = `${h}:${m}`;
+        if (current === alarmTime && now.getSeconds() === 0) {
+          triggerAlarm();
+        }
+      }
+    }
+
+    setInterval(tick, 1000);
+    tick();
+
+    setBtn.addEventListener('click', () => {
+      if (alarmTime) {
+        alarmTime = null;
+        setBtn.textContent = 'セット';
+        setBtn.classList.remove('active');
+        statusEl.textContent = '';
+        statusEl.className = '';
+      } else {
+        if (!timeInput.value) return;
+        alarmTime = timeInput.value;
+        setBtn.textContent = '解除';
+        setBtn.classList.add('active');
+        statusEl.textContent = `${alarmTime} にアラームをセット`;
+        statusEl.className = 'set';
+      }
+    });
+
+    stopBtn.addEventListener('click', stopAlarm);
+
+    function triggerAlarm() {
+      isRinging = true;
+      document.body.classList.add('ringing');
+      stopBtn.style.display = 'inline-block';
+      statusEl.textContent = 'アラーム！';
+      statusEl.className = 'ringing';
+      playAlarm();
+    }
+
+    function stopAlarm() {
+      isRinging = false;
+      alarmTime = null;
+      document.body.classList.remove('ringing');
+      stopBtn.style.display = 'none';
+      setBtn.textContent = 'セット';
+      setBtn.classList.remove('active');
+      statusEl.textContent = '';
+      statusEl.className = '';
+      alarmNodes.forEach(n => { try { n.stop(); } catch(e) {} });
+      alarmNodes = [];
+    }
+
+    function playAlarm() {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+      function beep(startTime, freq, duration) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, startTime);
+        gain.gain.setValueAtTime(0.4, startTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+        osc.start(startTime);
+        osc.stop(startTime + duration);
+        alarmNodes.push(osc);
+      }
+
+      function schedulePattern(base) {
+        beep(base + 0.0, 880, 0.2);
+        beep(base + 0.25, 880, 0.2);
+        beep(base + 0.5, 1100, 0.4);
+      }
+
+      for (let i = 0; i < 20; i++) {
+        schedulePattern(audioCtx.currentTime + i * 1.2);
+      }
+    }
+  </script>
+</body>
+</html>
